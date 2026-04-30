@@ -84,67 +84,59 @@ def _save_image(jpeg_bytes: bytes, submeter_id: int) -> str | None:
 
 
 def _ocr_meter_image(jpeg_bytes: bytes) -> dict:
-    """Send the meter JPEG to Gemini Vision — returns OCR result dict."""
-    api_key = os.environ.get('GEMINI_API_KEY', '')
+    """Send the meter JPEG to OpenAI GPT-4o mini Vision."""
+    api_key = os.environ.get('OPENAI_API_KEY', '')
     if not api_key:
-        return {'value': None, 'error': 'GEMINI_API_KEY not set',
+        return {'value': None, 'error': 'OPENAI_API_KEY not set',
                 'raw_digits': '', 'analog_values': [], 'confidence': 'none'}
 
     import requests as req_lib
-
-    b64 = base64.standard_b64encode(jpeg_bytes).decode()
-    gemini_url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent'
+    b64 = base64.standard_b64encode(jpeg_bytes).decode('utf-8')
 
     prompt = (
-        "You are reading a water meter (Herco-Tech or similar).\n\n"
-        "1. Read the DIGITAL display (the black numbered rollers in the rectangular window).\n"
-        "   These show the main reading in cubic metres (m3).\n"
-        "   Read all 5 digits including leading zeros. Example: 00028 means 28 m3.\n\n"
-        "2. Read the ANALOG sub-dials (small round dials with red needles).\n"
-        "   They show fractions of m3: x0.0001, x0.001, x0.01, x0.1\n\n"
-        "3. Combine them into a full reading like: 00028.450\n\n"
-        "Respond ONLY with a valid JSON object, no markdown, no explanation:\n"
-        "{\n"
-        '  "digits": "NNNNN",\n'
-        '  "analog": [0.0, 0.0, 0.0, 0.0],\n'
-        '  "full_value": 28.450,\n'
-        '  "confidence": "high|medium|low",\n'
-        '  "notes": "optional short note if unclear"\n'
-        "}\n\n"
-        "If you cannot read the meter at all, set full_value to null and explain in notes."
+        "You are reading a water meter.\n"
+        "Read the DIGITAL display rollers (main m3 reading, 5 digits).\n"
+        "Read the ANALOG sub-dials if visible.\n"
+        "Respond ONLY with valid JSON, no markdown:\n"
+        '{"digits":"NNNNN","analog":[0.0,0.0,0.0,0.0],"full_value":28.450,'
+        '"confidence":"high|medium|low","notes":"optional"}\n'
+        "If unreadable, set full_value to null."
     )
 
     text = ''
     try:
         resp = req_lib.post(
-            f'{gemini_url}?key={api_key}',
-            headers={'Content-Type': 'application/json'},
+            'https://api.openai.com/v1/chat/completions',
+            headers={
+                'Content-Type': 'application/json',
+                'Authorization': f'Bearer {api_key}',
+            },
             json={
-                'contents': [{
-                    'parts': [
-                        {'inline_data': {'mime_type': 'image/jpeg', 'data': b64}},
-                        {'text': prompt},
+                'model': 'gpt-4o-mini',
+                'max_tokens': 300,
+                'messages': [{
+                    'role': 'user',
+                    'content': [
+                        {
+                            'type': 'image_url',
+                            'image_url': {
+                                'url': f'data:image/jpeg;base64,{b64}',
+                                'detail': 'low'
+                            }
+                        },
+                        {'type': 'text', 'text': prompt}
                     ]
                 }],
-                'generationConfig': {'maxOutputTokens': 300, 'temperature': 0.1},
             },
             timeout=40,
         )
         resp.raise_for_status()
-        candidates = resp.json().get('candidates', [])
-        text = ''
-        for c in candidates:
-            for part in c.get('content', {}).get('parts', []):
-                text += part.get('text', '')
-        text = text.strip()
-
-        # Strip possible markdown fences
+        text = resp.json()['choices'][0]['message']['content'].strip()
         if text.startswith('```'):
             text = text.split('```')[1]
             if text.startswith('json'):
                 text = text[4:]
             text = text.strip()
-
         result = json.loads(text)
         return {
             'value':         float(result['full_value']) if result.get('full_value') is not None else None,
@@ -154,7 +146,6 @@ def _ocr_meter_image(jpeg_bytes: bytes) -> dict:
             'notes':         result.get('notes', ''),
             'error':         None,
         }
-
     except json.JSONDecodeError as e:
         return {'value': None, 'error': f'JSON parse error: {e}',
                 'raw_digits': text[:120], 'analog_values': [], 'confidence': 'none'}
