@@ -94,13 +94,23 @@ def _ocr_meter_image(jpeg_bytes: bytes) -> dict:
     b64 = base64.standard_b64encode(jpeg_bytes).decode('utf-8')
 
     prompt = (
-        "You are reading a water meter.\n"
-        "Read the DIGITAL display rollers (main m3 reading, 5 digits).\n"
-        "Read the ANALOG sub-dials if visible.\n"
+        "You are reading a Herco-Tech water meter.\n\n"
+        "STEP 1: Find the rectangular DIGITAL window at the top of the meter face.\n"
+        "It contains BLACK NUMBER ROLLERS showing exactly 5 digits (e.g. 00019).\n"
+        "Read ONLY these 5 digits carefully — do not guess or add decimals from the digital part.\n"
+        "The digital reading is the integer value in cubic metres (m3).\n\n"
+        "STEP 2: Read the 4 small ANALOG dials below (red needle dials).\n"
+        "They show decimal fractions: x0.1, x0.01, x0.001, x0.0001\n"
+        "Read each needle position carefully (0-9).\n\n"
+        "STEP 3: Combine: full_value = digital_digits + analog_fraction\n"
+        "Example: digits=00019, analog needles at 0,0,0,0 -> full_value = 19.0000\n"
+        "Example: digits=00019, analog needles at 4,5,0,0 -> full_value = 19.4500\n\n"
+        "IMPORTANT: The digital display is the PRIMARY reading. Trust it above all else.\n"
+        "If digits show 00019, full_value MUST start with 19.\n\n"
         "Respond ONLY with valid JSON, no markdown:\n"
-        '{"digits":"NNNNN","analog":[0.0,0.0,0.0,0.0],"full_value":28.450,'
+        '{"digits":"NNNNN","analog":[0.0,0.0,0.0,0.0],"full_value":19.000,'
         '"confidence":"high|medium|low","notes":"optional"}\n'
-        "If unreadable, set full_value to null."
+        "If completely unreadable, set full_value to null."
     )
 
     text = ''
